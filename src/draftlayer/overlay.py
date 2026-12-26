@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 
 from .config import Config, Tool
-from .store import LIVE, Op, Store, substitute
+from .store import LIVE, Op, Store, mentions, substitute
 
 Call = Callable[[str, dict], dict]  # tool name and arguments to an MCP tool result
 
@@ -126,7 +126,15 @@ class Overlay:
                         "Decide again, and repeat the call if it is still right."
                     )
         changes = tool.changes(args)
+        # Imported here because trial builds on this module.
+        from .trial import may_run
+
         with self.store.transaction():
+            trusted = (
+                may_run(self.config, self.store, tool, args, changes, base)
+                and not self._ops_on(tool.resource, rid)
+                and not any(mentions(args, p) for p in self.store.unbound())
+            )
             placeholder = None
             if tool.kind == "create":
                 placeholder = self.store.new_placeholder(tool.resource, tool.resource in self.integer_ids)
@@ -142,8 +150,11 @@ class Overlay:
                     "changes": changes,
                     "base": base,
                     "placeholder": placeholder,
+                    "status": "sending" if trusted else "staged",
                 }
             )
+        if trusted:
+            return self._run(tool, args, number, upstream)
         if tool.kind == "action":
             return result(
                 {"status": "held", "draft_change": number},
@@ -157,6 +168,30 @@ class Overlay:
         if tool.kind == "create":
             note += f" {json.dumps(placeholder)} is a temporary id; you can use it in other calls."
         return result(self._apply(base or {}, ops), note)
+
+    def _run(self, tool: Tool, args: dict, number: int, upstream: Call) -> dict:
+        """A kind of change that has earned it. It was written down first, as in a commit."""
+        rid = str(args[tool.id_arg])
+        try:
+            live = upstream(tool.name, args)
+        except Exception as e:
+            return error(
+                f"No clear answer from the server ({e}), so {tool.name} may or may not have run. "
+                "Do not repeat it; a person has to look."
+            )
+        if live.get("isError"):
+            self.store.update(number, status="refused", detail=text_of(live)[:500])
+            return live
+        with self.store.transaction():
+            self.store.update(number, status="auto")
+            done = next(o for o in self.store.ops(statuses=("auto",)) if o.id == number)
+            self.store.rebase(done)
+        try:
+            # So that the agent's own change does not look like someone else's to it.
+            self.store.saw(tool.resource, rid, self._read_live(tool.resource, rid, upstream))
+        except Exception:
+            pass  # the change is made; at worst the agent has to read the record again
+        return with_note(live, "Saved for real. This kind of change no longer needs approval.")
 
     def _read_live(self, resource: str, rid: str, upstream: Call) -> dict | None:
         """The saved record, None if there is no way to read it."""

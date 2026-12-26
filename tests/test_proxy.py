@@ -61,3 +61,17 @@ def test_nothing_slips_past_as_a_batch_or_a_notification(world):
     done = subprocess.run(args, input=lines, capture_output=True, text=True, timeout=30)
     assert "batches are not supported" in done.stdout
     assert world.saved() is None
+
+
+def test_a_trusted_change_runs_through_the_proxy(world):
+    world.store.set_trust("update_lead", "stage", True)
+
+    async def steps(client):
+        first = await client.call_tool("update_lead", {"lead_id": 1, "stage": "won"})
+        await client.call_tool("update_lead", {"lead_id": 1, "stage": "lost"})
+        await client.call_tool("update_lead", {"lead_id": 1, "owner": "lee"})
+        return first
+
+    assert "Saved for real" in drive(world, steps).content[-1].text
+    lead = world.saved()["leads"][0]
+    assert (lead["stage"], lead["owner"]) == ("lost", "kim")

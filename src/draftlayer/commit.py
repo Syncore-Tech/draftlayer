@@ -148,17 +148,12 @@ def commit(config: Config, store: Store, draft: int, call: Call, integer_ids: se
         store.update(op.id, status="done")
         out.done.append(op)
         if op.kind == "update":
-            _rebase(store, op)
+            store.rebase(op)
+            for field in op.changes:
+                store.judge(op, field, "approved")
     store.set_draft(draft, "committed")
     out.surprises = _verify(config, store, out.done, call, integer_ids)
     return out
-
-
-def _rebase(store: Store, done: Op) -> None:
-    """Our own change must not look like someone else's to the changes that follow."""
-    for op in store.ops(statuses=("staged",)):
-        if (op.resource, op.rid) == (done.resource, done.rid) and op.base is not None:
-            store.update(op.id, base={**op.base, **substitute(done.changes, store.bindings())})
 
 
 def _new_id(config: Config, op: Op, res: dict):

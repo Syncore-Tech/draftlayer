@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, config, infer
+from . import __version__, config, infer, trial
 from .commit import check, commit, dependents
 from .mcp import Client, RpcError
 from .proxy import Proxy
@@ -58,6 +58,13 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("answer", choices=("ran", "did-not-run"))
     c.add_argument("--id", help="the id of the record it created, if it ran")
     c.set_defaults(run=_settle)
+    c = sub.add_parser("grade", parents=[common], help="compare drafted updates with what people did since")
+    c.set_defaults(run=_grade)
+    c = sub.add_parser("trust", parents=[common], help="show the scores; let a proven kind of change through")
+    group = c.add_mutually_exclusive_group()
+    group.add_argument("--grant", metavar="TOOL.FIELD", help="stop asking for this one")
+    group.add_argument("--revoke", metavar="TOOL.FIELD", help="ask again, and start the score from zero")
+    c.set_defaults(run=_trust)
     c = sub.add_parser("discard", parents=[common], help="throw the whole draft away")
     c.set_defaults(run=_discard)
     return p
@@ -146,6 +153,9 @@ def _drop(args: argparse.Namespace) -> int:
         dropped = {o.id: o for n in args.change for o in dependents(store, _find(store, draft, n))}
         for op in dropped.values():
             store.update(op.id, status="dropped")
+            if op.kind == "update" and op.id in args.change:
+                for field in op.changes:
+                    store.judge(op, field, "rejected")
     for op in dropped.values():
         print(f"dropped {op.id}: {op.tool}")
     return 0
@@ -258,6 +268,71 @@ def _settle(args: argparse.Namespace) -> int:
             store.set_draft(draft, "committed")
     print("Noted.")
     return 0
+
+
+def _grade(args: argparse.Namespace) -> int:
+    cfg, store, _ = _open(args)
+    with Client(cfg.command) as client:
+        problems = trial.grade(cfg, store, client.call, _integer_ids(cfg, client))
+    _print_scores(cfg, store)
+    for line in problems:
+        print(f"  ! {line}")
+    return 0
+
+
+def _trust(args: argparse.Namespace) -> int:
+    cfg, store, _ = _open(args)
+    name = args.grant or args.revoke
+    if not name:
+        _print_scores(cfg, store)
+        return 0
+    tool, _, field = name.partition(".")
+    with store.transaction():
+        score = next((s for s in trial.scores(store) if (s.tool, s.field) == (tool, field)), None)
+        if score is None:
+            raise LookupError(f"nothing is known about {name}")
+        if args.revoke:
+            store.set_trust(tool, field, False)
+            print(f"{name} needs approval again, and its score starts from zero.")
+            return 0
+        if score.trusted:
+            raise ValueError(f"{name} is trusted already")
+        if score.floor < cfg.bar:
+            raise ValueError(f"{name} is at {score.floor:.0%}, and the bar is {cfg.bar:.0%}")
+        store.set_trust(tool, field, True)
+    print(
+        f"{name} now runs without approval, at most {cfg.per_day} times a day.\n"
+        f"Take it back with --revoke {name}"
+    )
+    return 0
+
+
+def _print_scores(cfg: config.Config, store: Store) -> None:
+    found = trial.scores(store)
+    if not found:
+        print(
+            "Nothing graded yet. Let the agent draft while people work as usual, then run `draftlayer grade`."
+        )
+        return
+    for s in found:
+        n = s.counts.get
+        print(f"\n{s.tool}.{s.field}")
+        if s.trusted:
+            print(
+                f"  runs without approval: {n('kept', 0)} kept, "
+                f"{n('undone', 0)} undone, {n('moved on', 0)} moved on"
+            )
+            continue
+        print(f"  people did the same {s.right} of {s.total} times; at least {s.floor:.0%} can be relied on")
+        print(
+            f"  otherwise: {n('different', 0)} done differently, "
+            f"{n('untouched', 0)} not done in {cfg.days:g} days, "
+            f"{n('rejected', 0)} dropped in review"
+        )
+        if n("approved"):
+            print(f"  not counted: {n('approved')} approved by someone who saw the draft")
+        if s.floor >= cfg.bar:
+            print(f"  ready: draftlayer trust --grant {s.tool}.{s.field}")
 
 
 def _discard(args: argparse.Namespace) -> int:

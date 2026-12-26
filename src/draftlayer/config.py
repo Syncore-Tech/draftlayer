@@ -36,6 +36,9 @@ class Config:
     tools: dict[str, Tool]
     id_fields: dict[str, str]  # resource -> field that holds its id
     state: Path
+    days: float = 7  # how long people have to make the change the agent drafted
+    bar: float = 0.85  # what the lower end of the score must reach
+    per_day: int = 50  # how many trusted changes one tool may make in 24 hours
 
     def tool(self, name: str) -> Tool:
         # A tool nobody described might do anything, so it is held back.
@@ -73,4 +76,9 @@ def load(path: Path) -> Config:
                     raise ValueError(f"{path}: {tool.name} needs id_arg")
                 add(tool)
     state = Path(data.get("state", ".draftlayer.db"))
-    return Config([str(c) for c in command], tools, id_fields, path.resolve().parent / state)
+    trust = data.get("trust", {})
+    if unknown := set(trust) - {"days", "bar", "per_day"}:
+        raise ValueError(f"{path}: unknown entry {min(unknown)!r} under trust")
+    if not 0.5 <= trust.get("bar", 0.85) < 1:
+        raise ValueError(f"{path}: trust.bar must be at least 0.5 and below 1")
+    return Config([str(c) for c in command], tools, id_fields, path.resolve().parent / state, **trust)

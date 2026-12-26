@@ -90,6 +90,45 @@ delete = { tool = "delete_deal", id_arg = "deal_id" }
 `rename = { new_owner = "owner" }` maps an argument to a differently named field, and
 `record = "data.deal"` says where a single result keeps its record.
 
+## Put the agent on trial
+
+How do you know which changes no longer need your approval? Let the agent draft while people do the
+same work as usual, without looking at the draft. draftlayer kept each record as it was when the agent
+changed it, so reading it again later shows whether people did the same. Nobody labels anything.
+
+```bash
+draftlayer grade                                  # run it daily, for example from cron
+draftlayer trust                                  # the scores
+draftlayer trust --grant update_lead.stage        # stop asking for this one
+draftlayer trust --revoke update_lead.stage       # ask again, from zero
+```
+
+```
+update_lead.stage
+  people did the same 46 of 48 times; at least 86% can be relied on
+  otherwise: 1 done differently, 1 not done in 7 days, 0 dropped in review
+  ready: draftlayer trust --grant update_lead.stage
+```
+
+- Scores are **per tool and field**. An update runs only if every field it changes is trusted.
+- The bar applies to the lower end of a 95% interval: it takes at least 22 right out of 22 to reach 85%.
+- Approvals are shown but not counted. Someone who saw the draft is not an independent opinion.
+- **You** grant trust; draftlayer never does. It does take trust away, when people keep changing a
+  field back after the agent (more than 3 of the last 20, at the default bar). This happens when `grade` runs.
+- Only updates can earn trust. Creating, deleting and actions such as sending a message always wait
+  for you.
+
+```toml
+[trust]
+days = 7         # how long people have to make the change the agent drafted
+bar = 0.85
+per_day = 50     # trusted changes per tool in 24 hours; the rest go to the draft
+```
+
+Mind what the score means: the agent agrees with your people, not that either is right. When the
+agent, its model or its instructions change, `--revoke` and start again. Once a field is trusted, only a
+change back to the old value counts against it; a correction to a third value shows up as "moved on".
+
 ## What it cannot do
 
 - **Undo.** A commit runs changes in order and stops at the first failure; what already ran
@@ -103,8 +142,8 @@ delete = { tool = "delete_deal", id_arg = "deal_id" }
 - **Show the draft in every read.** This needs records as JSON, and searches still run on saved data.
   Where the draft cannot be merged in, the agent is told so.
 - **Contain an agent that has another way in.** If it can run a shell, it can approve its own
-  draft or call the API directly. Give it only the proxy, and keep the
-  credentials and `draftlayer commit` out of its reach.
+  draft, grant itself trust, or call the API directly. Give it only the proxy, and keep the
+  credentials and the `draftlayer` command out of its reach.
 - HTTP servers are not supported yet, only stdio. One draft is shared by everything that uses the same config.
 
 The draft file `.draftlayer.db` holds business data in plain text. Do not commit it to git.
@@ -117,6 +156,11 @@ for them later; [shadowrun-mcp](https://github.com/pranavgawasproject/shadowrun-
 you decide. The research systems [Atomix](https://arxiv.org/abs/2602.14849) and
 [Cordon](https://arxiv.org/abs/2606.17573) study transactions for agents in depth. draftlayer's
 focus is letting the agent keep working on top of its own unapproved changes.
+
+Earned autonomy is not a new idea either: see [understudy](https://github.com/praveerbn12/understudy),
+[autonomy-gate](https://github.com/woodbeary/autonomy-gate) and
+[patchwork-os](https://github.com/Oolab-labs/patchwork-os). They learn from recorded human decisions or
+approvals; draftlayer reads the outcome from the records themselves.
 
 ## Development
 

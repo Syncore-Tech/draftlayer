@@ -20,9 +20,16 @@ CREATE TABLE IF NOT EXISTS ops (
 CREATE TABLE IF NOT EXISTS reads (
     draft INTEGER NOT NULL, resource TEXT NOT NULL, rid TEXT NOT NULL, record TEXT NOT NULL,
     PRIMARY KEY (draft, resource, rid));
+CREATE TABLE IF NOT EXISTS verdicts (
+    op INTEGER NOT NULL, tool TEXT NOT NULL, field TEXT NOT NULL, verdict TEXT NOT NULL, time REAL NOT NULL,
+    PRIMARY KEY (op, field));
+CREATE TABLE IF NOT EXISTS trust (
+    tool TEXT NOT NULL, field TEXT NOT NULL, trusted INTEGER NOT NULL, since REAL NOT NULL,
+    PRIMARY KEY (tool, field));
 CREATE TABLE IF NOT EXISTS ids (placeholder TEXT PRIMARY KEY, real TEXT NOT NULL);
 """
 # staged: waiting. sending: handed to the server, outcome not yet known.
+# auto: ran without approval, and once graded: ran. graded: left the draft without running, see trial.py.
 LIVE = ("staged", "sending")
 
 
@@ -78,7 +85,8 @@ class Store:
         """The draft a person deals with next: an unfinished commit goes first."""
         rows = self._all(
             """SELECT id FROM drafts WHERE status = 'committing' OR
-               (status = 'open' AND EXISTS (SELECT 1 FROM ops WHERE draft = drafts.id AND status = 'staged'))
+               (status = 'open' AND EXISTS (
+                   SELECT 1 FROM ops WHERE draft = drafts.id AND status IN ('staged', 'sending')))
                ORDER BY id LIMIT 1"""
         )
         return rows[0]["id"] if rows else None
@@ -129,6 +137,62 @@ class Store:
                 if key in ("base", "args"):
                     value = json.dumps(value)
                 self._db.execute(f"UPDATE ops SET {key} = ? WHERE id = ?", (value, op_id))
+
+    def rebase(self, done: Op) -> None:
+        """Our own change must not look like someone else's to the changes that follow."""
+        for op in self.ops(statuses=("staged",)):
+            if (op.resource, op.rid) == (done.resource, done.rid) and op.base is not None:
+                self.update(op.id, base={**op.base, **substitute(done.changes, self.bindings())})
+
+    # how drafted updates compare with what people did
+
+    def ungraded(self) -> list[Op]:
+        rows = self._all("SELECT DISTINCT draft FROM ops WHERE status IN ('staged', 'auto')")
+        return [op for r in rows for op in self.ops(r["draft"], ("staged", "auto"))]
+
+    def judge(self, op: Op, field: str, verdict: str) -> None:
+        with self.transaction():
+            row = (op.id, op.tool, field, verdict, time.time())
+            self._db.execute("INSERT OR IGNORE INTO verdicts VALUES (?, ?, ?, ?, ?)", row)
+
+    def verdicts_on(self, op_id: int) -> set[str]:
+        return {r["field"] for r in self._all("SELECT field FROM verdicts WHERE op = ?", op_id)}
+
+    def verdict_counts(self) -> list[tuple[str, str, str, int]]:
+        """Since trust in the field was last given or taken."""
+        rows = self._all(
+            """SELECT v.tool, v.field, verdict, COUNT(*) AS n FROM verdicts v
+               LEFT JOIN trust t ON t.tool = v.tool AND t.field = v.field
+               WHERE v.time > COALESCE(t.since, 0) GROUP BY v.tool, v.field, verdict"""
+        )
+        return [(r["tool"], r["field"], r["verdict"], r["n"]) for r in rows]
+
+    def recent_outcomes(self, tool: str, field: str, limit: int) -> list[str]:
+        rows = self._all(
+            """SELECT verdict FROM verdicts WHERE tool = ? AND field = ?
+               AND verdict IN ('kept', 'undone', 'moved on')
+               AND time > (SELECT since FROM trust WHERE tool = ? AND field = ?)
+               ORDER BY op DESC LIMIT ?""",
+            *(tool, field, tool, field, limit),
+        )
+        return [r["verdict"] for r in rows]
+
+    def trusted(self) -> set[tuple[str, str]]:
+        return {(r["tool"], r["field"]) for r in self._all("SELECT * FROM trust WHERE trusted")}
+
+    def set_trust(self, tool: str, field: str, trusted: bool) -> None:
+        with self.transaction():
+            row = (tool, field, int(trusted), time.time())
+            self._db.execute("INSERT OR REPLACE INTO trust VALUES (?, ?, ?, ?)", row)
+
+    def ran_since(self, tool: str, since: float) -> int:
+        rows = self._all(
+            """SELECT COUNT(*) AS n FROM ops
+               WHERE tool = ? AND time > ? AND status IN ('auto', 'ran', 'sending')""",
+            tool,
+            since,
+        )
+        return rows[0]["n"]
 
     def new_placeholder(self, resource: str, integer: bool) -> str | int:
         """An id that cannot be mistaken for a real one, wherever it turns up."""

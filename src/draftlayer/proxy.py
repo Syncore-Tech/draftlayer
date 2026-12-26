@@ -19,7 +19,8 @@ STATUS_TOOL = {
     "annotations": {"readOnlyHint": True},
 }
 _HELD = {
-    "create": "Draft mode: this is not saved until a person approves it, but your later reads include it.",
+    "create": "Draft mode: this is not saved until a person approves it, unless the answer says it was "
+    "saved. Your later reads include it either way.",
     "action": "Draft mode: this does not run until a person approves it.",
 }
 
