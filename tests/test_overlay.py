@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 from draftlayer.config import Tool
-from draftlayer.overlay import find_items, find_record
+from draftlayer.overlay import find_items, find_record, payload
 from draftlayer.store import mentions, substitute
 
 
@@ -76,6 +76,24 @@ def test_plain_text_answers_get_a_note_instead(world):
     res = world.overlay.handle("search_leads", {}, lambda *_: text)
     assert res["content"][0]["text"] == "Ana Reyes, new"
     assert "not shown" in res["content"][1]["text"] and "won" in res["content"][1]["text"]
+
+
+def test_notes_are_never_hidden_behind_structured_content(world):
+    def structured(tool, args):
+        res = world.client.call(tool, args)
+        return {"content": [], "structuredContent": payload(res)}
+
+    lead = {"lead_id": 1}
+    for tool, args in [
+        ("update_lead", {**lead, "stage": "won"}),
+        ("get_lead", lead),
+        ("search_leads", {}),
+        ("send_text", {**lead, "message": "hi"}),
+        ("create_lead", {"name": "Cy"}),
+    ]:
+        res = world.overlay.handle(tool, args, structured)
+        assert "structuredContent" not in res
+        assert "[draftlayer]" in res["content"][-1]["text"] and len(res["content"]) == 2
 
 
 def test_config_shapes_of_a_change():

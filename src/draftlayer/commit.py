@@ -149,8 +149,8 @@ def commit(config: Config, store: Store, draft: int, call: Call, integer_ids: se
         out.done.append(op)
         if op.kind == "update":
             store.rebase(op)
-            for field in op.changes:
-                store.judge(op, field, "approved")
+            for name in op.changes:
+                store.judge(op, name, "approved")
     store.set_draft(draft, "committed")
     out.surprises = _verify(config, store, out.done, call, integer_ids)
     return out

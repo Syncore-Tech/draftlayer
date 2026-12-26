@@ -148,9 +148,8 @@ class Proxy:
         for spec in page["tools"]:
             tool = self.config.tool(spec["name"])
             spec = dict(spec)
-            if tool.kind != "read":
-                # Drafted records can lack fields that the server promises.
-                spec.pop("outputSchema", None)
+            # It promises structured content, which we leave out where a note has to be seen.
+            spec.pop("outputSchema", None)
             if tool.kind in ("create", "update", "delete", "action"):
                 note = _HELD["action" if tool.kind == "action" else "create"]
                 spec["description"] = f"{spec.get('description', '')}\n\n{note}".strip()

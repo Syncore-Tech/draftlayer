@@ -251,7 +251,7 @@ def text_of(res: dict) -> str:
 
 def result(data, note: str = "") -> dict:
     content = [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]
-    return with_note({"content": content, "structuredContent": data}, note)
+    return with_note({"content": content}, note)
 
 
 def error(message: str) -> dict:
@@ -261,15 +261,20 @@ def error(message: str) -> dict:
 def with_note(res: dict, note: str) -> dict:
     if not note:
         return res
-    block = {"type": "text", "text": f"[draftlayer] {note}"}
-    return {**res, "content": [*(res.get("content") or []), block]}
+    # Clients may show the agent only the structured part, and the note would be lost.
+    out = {k: v for k, v in res.items() if k != "structuredContent"}
+    content = res.get("content") or []
+    if "structuredContent" in res and not text_of(res):
+        text = json.dumps(res["structuredContent"], ensure_ascii=False)
+        content = [*content, {"type": "text", "text": text}]
+    return {**out, "content": [*content, {"type": "text", "text": f"[draftlayer] {note}"}]}
 
 
 def replace_payload(live: dict, data, note: str) -> dict:
-    out = {**live, "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}
-    if "structuredContent" in live:
-        out["structuredContent"] = data
-    return with_note(out, note)
+    out = {k: v for k, v in live.items() if k != "structuredContent"}
+    return with_note(
+        {**out, "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}, note
+    )
 
 
 def dig(data, path: str):
