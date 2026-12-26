@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "draftlayer"
+dynamic = ["version"]
+description = "Let AI agents work in a draft of your business apps, and approve the result once"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp", "ai-agents", "approval", "transactions", "human-in-the-loop"]
+dependencies = []
+
+[project.scripts]
+draftlayer = "draftlayer.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "mcp"]
+
+[tool.hatch.version]
+path = "src/draftlayer/__init__.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
